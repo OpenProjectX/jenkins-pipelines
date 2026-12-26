@@ -32,7 +32,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: OpenProjectX/jenkins-pipelines@47f9bf559ad2243921d8a9b728b20c8ac74fe85e
+      - uses: OpenProjectX/jenkins-pipelines@b59ba386a128290eeb74831daa4f2764a855b70c
         with:
           jenkinsfile: ${{ inputs.jenkinsfile }}
           jfr-home: ${{ inputs.jfr-home }}
