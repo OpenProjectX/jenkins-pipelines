@@ -103,3 +103,15 @@ assert scripts.size() == 2
 org.pipeline.deploy.DeployerFactory.create('terraform', deploySteps).deploy([terraform:[command:'plan']], [:])
 assert scripts.last() == "terraform -chdir='.' plan -input=false"
 println 'Terraform and OpenTofu dispatch tests passed'
+
+def validation = new infrastructurePipeline()
+def jobs = []
+validation.metaClass.node = { Closure body -> body() }
+validation.metaClass.stage = { String name, Closure body -> body() }
+validation.metaClass.sh = { Map args -> jobs << args.script }
+validation.call()
+assert jobs.size() == 1
+assert jobs.first().contains('make check')
+assert !jobs.first().contains('apply')
+assert jobs.first().contains('ACTIONS_ID_TOKEN_REQUEST_TOKEN')
+println 'Infrastructure validation dispatch passed'

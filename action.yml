@@ -46,7 +46,7 @@ runs:
     - name: Restore Jenkinsfile Runner and plugins
       id: restore
       if: inputs.jfr-home == '' && inputs.cache == 'true'
-      uses: actions/cache/restore@v5
+      uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
       with:
         path: ${{ steps.dist.outputs.path }}
         key: ${{ steps.dist.outputs.key }}
@@ -60,7 +60,7 @@ runs:
     # Publish before loading any user pipeline, workspace, or Jenkins credentials.
     - name: Save Jenkinsfile Runner and plugins
       if: inputs.jfr-home == '' && inputs.cache == 'true' && steps.restore.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v5
+      uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
       with:
         path: ${{ steps.dist.outputs.path }}
         key: ${{ steps.dist.outputs.key }}
@@ -74,7 +74,7 @@ runs:
     - name: Restore OpenTofu CLI
       id: tofu
       if: inputs.opentofu-version != '' && inputs.cache == 'true'
-      uses: actions/cache/restore@v5
+      uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
       with:
         path: ${{ runner.temp }}/opentofu-${{ inputs.opentofu-version }}
         key: tofu-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.opentofu-version }}
@@ -99,13 +99,13 @@ runs:
         echo "$bin" >> "$GITHUB_PATH"
     - name: Save OpenTofu CLI
       if: inputs.opentofu-version != '' && inputs.cache == 'true' && steps.tofu.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v5
+      uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
       with:
         path: ${{ runner.temp }}/opentofu-${{ inputs.opentofu-version }}
         key: tofu-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.opentofu-version }}
     - name: Cache providers for locked OpenTofu configurations
       if: inputs.opentofu-version != '' && inputs.cache == 'true' && hashFiles('**/.terraform.lock.hcl') != ''
-      uses: actions/cache@v5
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
       with:
         path: ${{ runner.temp }}/tofu-providers
         key: tofu-providers-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.opentofu-version }}-${{ hashFiles('**/.terraform.lock.hcl') }}

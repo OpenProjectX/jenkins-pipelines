@@ -631,3 +631,22 @@ Controller/agent tooling assumed by the stages you enable:
 - **Agent tools**: `git` (plus `git-lfs` if enabled), Python 3 and `ansible-playbook` for VM deployment, the selected build tool (`./gradlew` wrapper, `./mvnw` or `mvn`, node/npm/yarn/bun, docker), `trivy`, `helm`, `kubectl`, `helmfile` as applicable. For Kubernetes pod agents, the recommended `jnlp` image is `ghcr.io/openprojectx/jenkins-build-agent:latest`.
 - **Tool installations**: JDKs named `jdk-<version>` and NodeJS installations named `NodeJS-<version>` when `jdkVersion`/`nodeVersion` are set.
 - **Credentials**: secret text / username-password / secret file credentials for build & unit-test env injection; kubeconfig file credentials for deploy; GitHub/Bitbucket tokens for the PR gate.
+
+### OpenTofu validation on GitHub-hosted runners
+
+Use a dedicated workflow with only contents read, checkout with persist-credentials
+disabled and a pinned action commit. Set opentofu-version to an exact version and
+jenkinsfile to Jenkinsfile. The Jenkinsfile contains two lines.
+
+```groovy
+@Library('jenkins-pipelines') _
+infrastructurePipeline()
+```
+
+The runner uses the existing checkout and invokes make check. Provide that target
+in your repository. It should run formatting, backend-disabled validation, mocked
+tests and local policy checks. This pipeline never invokes the deploy stage.
+Repository code is untrusted. Use ephemeral runners without secrets, cloud identity
+or OIDC token permissions. Environment checks are a safeguard, not isolation.
+Use a separate trusted workflow for live AWS operations. The legacy deploy stage
+can auto-apply and is unsuitable for privileged infrastructure workflows.
