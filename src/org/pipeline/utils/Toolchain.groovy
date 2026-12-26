@@ -1,26 +1,13 @@
 package org.pipeline.utils
 
-/**
- * Selects the toolchain context for build steps depending on the agent type.
- *
- * On a Kubernetes pod agent (detected via KUBERNETES_SERVICE_HOST, which is
- * injected into every pod) with stages.build.container configured, the body
- * runs inside that pod container. Without a sidecar container, the body stays
- * in the inbound agent container and uses JAVA<version>_HOME when available.
- *
- * On a classic (static/VM) agent, it falls back to the Jenkins tool
- * installation "jdk-<version>" when a jdkVersion is configured.
- *
- * This lets the same workflow YAML run on both agent types:
- *
- *   build:
- *     gradle:
- *       jdkVersion: "17"    # k8s: JAVA17_HOME; classic: Jenkins tool "jdk-17"
- */
+/** Select a pod container, a preinstalled tool, or a Jenkins installation. */
 class Toolchain implements Serializable {
+    static boolean isStandalone(def steps) {
+        steps.env.PIPELINE_RUNTIME in ['standalone', 'github-actions']
+    }
 
     static boolean isKubernetesAgent(def steps) {
-        steps.env.KUBERNETES_SERVICE_HOST
+        !isStandalone(steps) && steps.env.KUBERNETES_SERVICE_HOST
     }
 
     static boolean useContainer(def steps, Map config) {
@@ -31,31 +18,48 @@ class Toolchain implements Serializable {
         config.stages?.build?.container
     }
 
-    static void withJdk(def steps, Map config, String jdkVersion, Closure body) {
+    static void withJdk(def steps, Map config, String version, Closure body) {
+        withTool(steps, config, 'JAVA', version, body)
+    }
+
+    static void withNode(def steps, Map config, String version, Closure body) {
+        withTool(steps, config, 'NODE', version, body)
+    }
+
+    private static void withTool(def steps, Map config, String kind, String version, Closure body) {
         if (useContainer(steps, config)) {
-            steps.container(containerName(config)) {
-                body()
-            }
-        } else if (isKubernetesAgent(steps) && jdkVersion) {
-            def javaHome = steps.env["JAVA${majorVersion(jdkVersion)}_HOME"]
-            if (javaHome) {
-                steps.withEnv(["JAVA_HOME=${javaHome}", "PATH+JDK=${javaHome}/bin"]) {
-                    body()
-                }
-            } else {
-                body()
-            }
-        } else if (jdkVersion) {
-            def jdkHome = steps.tool(name: "jdk-${jdkVersion}", type: 'jdk')
-            steps.withEnv(["JAVA_HOME=${jdkHome}", "PATH+JDK=${jdkHome}/bin"]) {
-                body()
-            }
+            steps.container(containerName(config)) { body() }
+        } else if (!version) {
+            body()
+        } else if (isStandalone(steps) || isKubernetesAgent(steps)) {
+            withInstalledTool(steps, kind, version.tokenize('.')[0], body)
+        } else if (kind == 'JAVA') {
+            def home = steps.tool(name: "jdk-${version}", type: 'jdk')
+            steps.withEnv(["JAVA_HOME=${home}", "PATH+JDK=${home}/bin"]) { body() }
         } else {
+            steps.nodejs(nodeJSInstallationName: "NodeJS-${version}") { body() }
+        }
+    }
+
+    private static void withInstalledTool(def steps, String kind, String major, Closure body) {
+        def home = steps.env["${kind}${major}_HOME"]
+        if (!home && isStandalone(steps)) {
+            home = steps.env["${kind}_HOME_${major}_X64"] ?: steps.env["${kind}_HOME_${major}_ARM64"]
+        }
+        def vars = home ? ["PATH+${kind}=${home}/bin"] : []
+        if (home && kind == 'JAVA') vars.add("JAVA_HOME=${home}")
+        steps.withEnv(vars) {
+            if (isStandalone(steps)) verifyVersion(steps, kind, major)
             body()
         }
     }
 
-    private static String majorVersion(String version) {
-        version.tokenize('.')[0]
+    private static void verifyVersion(def steps, String kind, String major) {
+        String command = kind == 'JAVA' ? 'java -version 2>&1' : 'node --version'
+        String actual = steps.sh(script: command, returnStdout: true).trim()
+        String installed = kind == 'JAVA' ? actual.tokenize('"')[1] : actual.replaceFirst('^v', '')
+        if (installed?.replaceFirst(/^1\./, '')?.tokenize('.')?.first() != major) {
+            steps.error("Expected ${kind} ${major}, found ${actual}. Set ${kind}${major}_HOME on the runner.")
+        }
     }
 }

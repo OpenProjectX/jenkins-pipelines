@@ -16,7 +16,7 @@ class NodejsBuilder implements BuildTool, Serializable {
         def buildScript = nc.buildScript ?: 'build'
         def installCmd  = pm == 'yarn' ? 'yarn install --frozen-lockfile' : 'npm ci'
 
-        withNode(config, nc.nodeVersion as String) {
+        Toolchain.withNode(steps, config, nc.nodeVersion as String) {
             steps.sh(label: 'Install Dependencies', script: installCmd)
             steps.sh(label: 'Node Build', script: "${pm} run ${buildScript}")
         }
@@ -29,31 +29,8 @@ class NodejsBuilder implements BuildTool, Serializable {
         def pm         = nc.packageManager ?: 'npm'
         def testScript = tc.testScript ?: 'test'
 
-        withNode(config, nc.nodeVersion as String) {
+        Toolchain.withNode(steps, config, nc.nodeVersion as String) {
             steps.sh(label: 'Node Test', script: "${pm} run ${testScript}")
-        }
-    }
-
-    private void withNode(Map config, String version, Closure body) {
-        if (Toolchain.useContainer(steps, config)) {
-            steps.container(Toolchain.containerName(config)) {
-                body()
-            }
-        } else if (Toolchain.isKubernetesAgent(steps) && version) {
-            def nodeHome = steps.env["NODE${version.tokenize('.')[0]}_HOME"]
-            if (nodeHome) {
-                steps.withEnv(["PATH+NODE=${nodeHome}/bin"]) {
-                    body()
-                }
-            } else {
-                body()
-            }
-        } else if (version) {
-            steps.nodejs(nodeJSInstallationName: "NodeJS-${version}") {
-                body()
-            }
-        } else {
-            body()
         }
     }
 }

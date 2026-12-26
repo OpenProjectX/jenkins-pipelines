@@ -29,7 +29,12 @@ import org.pipeline.utils.EnvTemplate
 class TerraformDeployer implements Deployer, Serializable {
     private final def steps
 
-    TerraformDeployer(steps) {
+    private final String tool
+    private final String cli
+
+    TerraformDeployer(steps, boolean useTofu = false) {
+        this.tool = useTofu ? 'opentofu' : 'terraform'
+        this.cli = useTofu ? 'tofu' : 'terraform'
         this.steps = steps
     }
 
@@ -40,24 +45,31 @@ class TerraformDeployer implements Deployer, Serializable {
 
     @Override
     void rollback(Map environment, Map config) {
-        steps.echo('[Deploy] terraform rollback: revert the configuration in git and redeploy')
+        steps.echo("[Deploy] ${tool} rollback: revert the configuration in git and redeploy")
     }
 
     private void run(Map environment, String defaultCommand) {
-        def tc = environment.terraform ?: [:]
+        def tc = environment[tool] ?: [:]
+        if (tool == 'opentofu' && !tc.command) {
+            steps.error('Specify opentofu.command explicitly (validate, plan, apply or destroy)')
+        }
         def dir = tc.dir ?: '.'
         def command = (tc.command ?: defaultCommand) as String
 
-        def initCmd = "terraform -chdir='${dir}' init -input=false"
+        if (tool == 'opentofu' && !(command in ['validate', 'plan', 'apply', 'destroy'])) {
+            steps.error("Unsupported ${tool} command: ${command}")
+        }
+        def initCmd = "${cli} -chdir='${dir}' init -input=false"
         if (tc.initArgs) {
             initCmd += " ${tc.initArgs}"
         }
 
-        def cmdArgs = ["terraform -chdir='${dir}' ${command} -input=false"]
+        def cmdArgs = ["${cli} -chdir='${dir}' ${command}"]
         if (command in ['apply', 'plan', 'destroy']) {
+            cmdArgs << '-input=false'
             if (command != 'plan') {
                 if (command == 'destroy' && tc.autoApprove != true) {
-                    steps.error("terraform destroy requires terraform.autoApprove: true (safety gate)")
+                    steps.error("${tool} destroy requires ${tool}.autoApprove: true (safety gate)")
                 }
                 cmdArgs << '-auto-approve'
             }
@@ -72,8 +84,8 @@ class TerraformDeployer implements Deployer, Serializable {
             cmdArgs << (tc.extraArgs as String)
         }
 
-        steps.echo("[Deploy] terraform dir=${dir} command=${command}")
-        steps.sh(label: "Terraform init [${environment.name}]", script: initCmd)
-        steps.sh(label: "Terraform ${command} [${environment.name}]", script: cmdArgs.join(' '))
+        steps.echo("[Deploy] ${tool} dir=${dir} command=${command}")
+        steps.sh(label: "${tool} init [${environment.name}]", script: initCmd)
+        steps.sh(label: "${tool} ${command} [${environment.name}]", script: cmdArgs.join(' '))
     }
 }

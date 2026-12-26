@@ -70,7 +70,7 @@ class GradleBuilder implements BuildTool, Serializable {
         def opts       = gc.gradleOpts ?: ''
         def proxyCli   = ProxySettings.gradleCliArgs(steps, config)
         def gradleOpts = "${opts} ${ProxySettings.gradleJvmOpts(steps, config)}".trim()
-        def envVars    = ['JENKINS_NODE_COOKIE=dontKillMe']
+        def envVars    = Toolchain.isStandalone(steps) ? [] : ['JENKINS_NODE_COOKIE=dontKillMe']
         if (gradleOpts) {
             envVars << "GRADLE_OPTS=${gradleOpts}"
         }

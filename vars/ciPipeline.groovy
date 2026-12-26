@@ -24,39 +24,33 @@
 import org.pipeline.config.YamlConfigLoader
 import org.pipeline.prgate.PrGateFactory
 import org.pipeline.utils.Logger
+import org.pipeline.runtime.PipelineRuntime
 
 def call(Map params = [:]) {
-    if (params.agent) {
-        node(params.agent) { runPipeline(params) }
-    } else {
-        node { runPipeline(params) }
+    def runtime = new PipelineRuntime(params.runtime ?: env.PIPELINE_RUNTIME ?: 'jenkins')
+    // A Jenkinsfile Runner process has only its built-in executor.
+    node(runtime.managed ? params.agent as String : null) {
+        withEnv(runtime.environment(env)) {
+            runPipeline(params, runtime)
+        }
     }
 }
 
-private void runPipeline(Map params) {
+private void runPipeline(Map params, PipelineRuntime runtime) {
     def log = new Logger(this)
     def config
 
     try {
         stage('Checkout') {
-            checkout scm
+            runtime.checkout(this, params)
             config = new YamlConfigLoader(this).load(params)
 
-            properties([
-                buildDiscarder(logRotator(
-                    numToKeepStr         : "${config.options?.buildsToKeep ?: 20}",
-                    artifactNumToKeepStr : "${config.options?.artifactsToKeep ?: 5}"
-                )),
-                disableConcurrentBuilds(
-                    abortPrevious: config.options?.abortPreviousBuilds ?: false
-                )
-            ])
-
+            runtime.configureJob(this, config)
             checkoutStage(config)
         }
 
         timeout(time: config.options?.timeout ?: 60, unit: 'MINUTES') {
-            ansiColor('xterm') {
+            runtime.runStages(this) {
 
                 if (config.stages?.release?.enabled == true) {
                     stage('Release') {
@@ -78,7 +72,7 @@ private void runPipeline(Map params) {
 
                 // Publish release artifacts to the registry (source of truth
                 // for deployments) — formal builds only, before any deploy.
-                if (config.stages?.release?.publish && env.RELEASE_TYPE == 'formal') {
+                if (!runtime.isPullRequest(env) && config.stages?.release?.publish && env.RELEASE_TYPE == 'formal') {
                     stage('Publish') {
                         publishRelease(config)
                     }
@@ -91,7 +85,7 @@ private void runPipeline(Map params) {
                     }
                 }
 
-                if (config.stages?.deploy?.enabled != false) {
+                if (!runtime.isPullRequest(env) && config.stages?.deploy?.enabled != false) {
                     stage('Deploy') {
                         deployStage(config)
                     }
@@ -103,7 +97,7 @@ private void runPipeline(Map params) {
                     }
                 }
 
-                if (config.stages?.'pr-gate'?.enabled != false && env.CHANGE_ID) {
+                if (runtime.managed && config.stages?.'pr-gate'?.enabled != false && env.CHANGE_ID) {
                     stage('PR Gate') {
                         prGateStage(config)
                     }
@@ -119,7 +113,7 @@ private void runPipeline(Map params) {
         log.error("Pipeline FAILED — ${env.JOB_NAME} #${env.BUILD_NUMBER} — ${env.BUILD_URL}")
         throw e
     } finally {
-        if (config?.stages?.'pr-gate'?.enabled != false && env.CHANGE_ID) {
+        if (runtime.managed && config && config.stages?.'pr-gate'?.enabled != false && env.CHANGE_ID) {
             def result   = currentBuild.result ?: 'SUCCESS'
             def provider = config.stages.'pr-gate'.provider ?: 'github'
             try {
@@ -128,6 +122,6 @@ private void runPipeline(Map params) {
                 log.warn("PR gate notification failed: ${notifyErr.message}")
             }
         }
-        cleanWs notFailBuild: true
+        if (runtime.managed) cleanWs notFailBuild: true
     }
 }

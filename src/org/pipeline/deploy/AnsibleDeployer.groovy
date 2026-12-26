@@ -1,10 +1,11 @@
 package org.pipeline.deploy
 
+import groovy.json.JsonOutput
 import org.pipeline.utils.EnvTemplate
 
 /**
- * Deploys to VMs with Ansible: runs the repo's playbook through the Jenkins
- * ansible plugin (ansible CLI lives on the agent image). The playbook owns
+ * Deploys to VMs with Ansible: runs ansible-playbook on the agent.
+ * The playbook owns
  * the on-VM contract — download the artifact from the release registry,
  * install, switch, restart, health-gate. Rollback re-runs the playbook with
  * rollback=true so repos can repoint to the previous release.
@@ -78,22 +79,16 @@ class AnsibleDeployer implements Deployer, Serializable {
 
         steps.echo("[Deploy] ansible playbook=${ac.playbook} inventory=${ac.inventory ?: '(default)'} rollback=${rollback}")
 
-        def call = [
-            playbook              : ac.playbook as String,
-            inventory             : ac.inventory ? (ac.inventory as String) : null,
-            credentialsId         : ac.credentialsId ? (ac.credentialsId as String) : null,
-            extraVars             : extraVars,
-            disableHostKeyChecking: true,
-            colorized             : true,
-        ]
-        if (ac.limit) {
-            call.limit = ac.limit as String
-        }
-
-        // Playbook-owned credentials: each becomes an extra var, and Jenkins
-        // masks the values in the build log.
         def bindings = []
         def names = []
+        if (ac.credentialsId) {
+            bindings << steps.sshUserPrivateKey(
+                credentialsId: ac.credentialsId as String,
+                keyFileVariable: 'DEPLOY_KEY',
+                usernameVariable: 'DEPLOY_USER',
+                passphraseVariable: 'DEPLOY_PASSPHRASE'
+            )
+        }
 
         (ac.secretVars ?: [:]).each { varName, credentialsId ->
             def envName = "SECRET_${names.size()}"
@@ -143,34 +138,38 @@ class AnsibleDeployer implements Deployer, Serializable {
             }
         }
 
-        if (bindings) {
-            steps.withCredentials(bindings) {
-                names.each { entry ->
-                    if (entry.varName) {
-                        extraVars[entry.varName] = steps.env[entry.envName]
-                    }
-                }
-                runWithToken(ac, call, extraVars)
-            }
-            return
-        }
-        runWithToken(ac, call, extraVars)
-    }
-
-    private void runWithToken(Map ac, Map call, Map extraVars) {
         if (ac.tokenCredentialsId) {
-            // Private release registries: expose the token to the playbook as
-            // artifact_token (used e.g. as a GitHub download Authorization).
-            steps.withCredentials([steps.usernamePassword(
-                credentialsId   : ac.tokenCredentialsId as String,
+            bindings << steps.usernamePassword(
+                credentialsId: ac.tokenCredentialsId as String,
                 usernameVariable: 'ARTIFACT_TOKEN_USER',
                 passwordVariable: 'ARTIFACT_TOKEN'
-            )]) {
-                extraVars.artifact_token = steps.env.ARTIFACT_TOKEN
-                steps.ansiblePlaybook(call)
-            }
-            return
+            )
+            names << [varName: 'artifact_token', envName: 'ARTIFACT_TOKEN']
         }
-        steps.ansiblePlaybook(call)
+
+        // Pass only binding names through Groovy. The agent writes the bound
+        // values to a private vars file outside the checkout.
+        def options = [
+            playbook: ac.playbook,
+            inventory: ac.inventory,
+            limit: ac.limit,
+            sshKey: !!ac.credentialsId,
+            extraVars: extraVars,
+            bindings: names
+        ]
+        def script = steps.libraryResource('ansible-playbook.py')
+        steps.withEnv([
+            "PIPELINE_ANSIBLE_OPTIONS=${JsonOutput.toJson(options)}",
+            "ANSIBLE_HOST_KEY_CHECKING=${ac.hostKeyChecking != true ? 'False' : 'True'}",
+            'ANSIBLE_FORCE_COLOR=True'
+        ]) {
+            if (bindings) {
+                steps.withCredentials(bindings) {
+                    steps.sh(label: 'Ansible playbook', script: script)
+                }
+            } else {
+                steps.sh(label: 'Ansible playbook', script: script)
+            }
+        }
     }
 }

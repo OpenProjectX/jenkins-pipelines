@@ -1,0 +1,3 @@
+# Ansible needs at least Job DSL 1.93 when Job DSL is installed.
+job-dsl:1.93
+ansible:635.v34b_48e979c86

@@ -1,0 +1,128 @@
+name: Jenkins Pipelines
+description: Run the shared CI workflow on a checked-out Linux workspace with Jenkinsfile Runner
+inputs:
+  jenkinsfile:
+    description: Optional Jenkinsfile path. Defaults to a generated ciPipeline() entry point.
+    default: ''
+  jfr-home:
+    description: Prebuilt distribution or packaged source tree. Bypasses extraction and caching.
+    default: ''
+  cache:
+    description: Cache Jenkinsfile Runner and the installed plugins in GitHub Actions.
+    default: 'true'
+  opentofu-version:
+    description: Exact OpenTofu CLI version (for example 1.13.13). Empty skips installation.
+    default: ''
+  plugins-file:
+    description: Optional path to a text file of additional Jenkins plugin-id:version pins.
+    default: ''
+outputs:
+  opentofu-cache-hit:
+    description: True when GitHub restored the pinned OpenTofu executable.
+    value: ${{ steps.tofu.outputs.cache-hit || 'false' }}
+  cache-hit:
+    description: True when the complete runner distribution was restored from GitHub Actions.
+    value: ${{ steps.restore.outputs.cache-hit || 'false' }}
+runs:
+  using: composite
+  steps:
+    - name: Select Jenkinsfile Runner distribution
+      id: dist
+      shell: bash
+      env:
+        JFR_HOME: ${{ inputs.jfr-home }}
+        JFR_PLUGINS_FILE: ${{ inputs.plugins-file }}
+      run: |
+        if [[ -n "$JFR_HOME" ]]; then
+          if [[ -n "$JFR_PLUGINS_FILE" ]]; then
+            echo 'Use a prebuilt jfr-home with its own plugins, or plugins-file with the official image.' >&2
+            exit 1
+          fi
+          exit 0
+        fi
+        key=$("$GITHUB_ACTION_PATH/runner/prepare.sh" --key)
+        echo "key=$key" >> "$GITHUB_OUTPUT"
+        echo "path=$RUNNER_TEMP/$key" >> "$GITHUB_OUTPUT"
+    - name: Restore Jenkinsfile Runner and plugins
+      id: restore
+      if: inputs.jfr-home == '' && inputs.cache == 'true'
+      uses: actions/cache/restore@v5
+      with:
+        path: ${{ steps.dist.outputs.path }}
+        key: ${{ steps.dist.outputs.key }}
+    - name: Extract Jenkinsfile Runner and install plugins
+      if: inputs.jfr-home == '' && inputs.cache == 'true' && steps.restore.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        DIST: ${{ steps.dist.outputs.path }}
+        JFR_PLUGINS_FILE: ${{ inputs.plugins-file }}
+      run: '"$GITHUB_ACTION_PATH/runner/prepare.sh" "$DIST"'
+    # Publish before loading any user pipeline, workspace, or Jenkins credentials.
+    - name: Save Jenkinsfile Runner and plugins
+      if: inputs.jfr-home == '' && inputs.cache == 'true' && steps.restore.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v5
+      with:
+        path: ${{ steps.dist.outputs.path }}
+        key: ${{ steps.dist.outputs.key }}
+    - name: Select OpenTofu version
+      if: inputs.opentofu-version != ''
+      shell: bash
+      env:
+        VERSION: ${{ inputs.opentofu-version }}
+      run: |
+        [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Use an exact OpenTofu version (x.y.z)' >&2; exit 1; }
+    - name: Restore OpenTofu CLI
+      id: tofu
+      if: inputs.opentofu-version != '' && inputs.cache == 'true'
+      uses: actions/cache/restore@v5
+      with:
+        path: ${{ runner.temp }}/opentofu-${{ inputs.opentofu-version }}
+        key: tofu-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.opentofu-version }}
+    - name: Install OpenTofu
+      if: inputs.opentofu-version != '' && steps.tofu.outputs.cache-hit != 'true'
+      uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+      with:
+        tofu_version: ${{ inputs.opentofu-version }}
+        tofu_wrapper: false
+    - name: Check OpenTofu and expose it to Jenkins
+      if: inputs.opentofu-version != ''
+      shell: bash
+      env:
+        VERSION: ${{ inputs.opentofu-version }}
+        HIT: ${{ steps.tofu.outputs.cache-hit }}
+      run: |
+        bin="$RUNNER_TEMP/opentofu-$VERSION"
+        if [[ "$HIT" != true ]]; then
+          install -D -m 0755 "$(command -v tofu)" "$bin/tofu"
+        fi
+        "$bin/tofu" version | grep -Fx "OpenTofu v$VERSION"
+        echo "$bin" >> "$GITHUB_PATH"
+    - name: Save OpenTofu CLI
+      if: inputs.opentofu-version != '' && inputs.cache == 'true' && steps.tofu.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v5
+      with:
+        path: ${{ runner.temp }}/opentofu-${{ inputs.opentofu-version }}
+        key: tofu-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.opentofu-version }}
+    - name: Cache providers for locked OpenTofu configurations
+      if: inputs.opentofu-version != '' && inputs.cache == 'true' && hashFiles('**/.terraform.lock.hcl') != ''
+      uses: actions/cache@v5
+      with:
+        path: ${{ runner.temp }}/tofu-providers
+        key: tofu-providers-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.opentofu-version }}-${{ hashFiles('**/.terraform.lock.hcl') }}
+    - name: Enable OpenTofu provider cache
+      if: inputs.opentofu-version != '' && inputs.cache == 'true' && hashFiles('**/.terraform.lock.hcl') != ''
+      shell: bash
+      run: |
+        mkdir -p "$RUNNER_TEMP/tofu-providers"
+        echo "TF_PLUGIN_CACHE_DIR=$RUNNER_TEMP/tofu-providers" >> "$GITHUB_ENV"
+    - name: Run pipeline
+      shell: bash
+      env:
+        JFR_HOME: ${{ inputs.jfr-home || (inputs.cache == 'true' && steps.dist.outputs.path) || '' }}
+        JFR_PLUGINS_FILE: ${{ inputs.plugins-file }}
+        ENTRYPOINT: ${{ inputs.jenkinsfile }}
+        PIPELINE_RUNTIME: github-actions
+        PIPELINE_PR_NUMBER: ${{ github.event.pull_request.number }}
+      run: |
+        export JAVA_HOME="${JAVA_HOME_21_X64:-${JAVA_HOME_21_ARM64:-${JAVA_HOME:-}}}"
+        "$GITHUB_ACTION_PATH/runner/run.sh" "$ENTRYPOINT"

@@ -1,0 +1,19 @@
+unclassified:
+  globalLibraries:
+    libraries:
+      - name: jenkins-pipelines
+        defaultVersion: master
+        retriever:
+          legacySCM:
+            scm:
+              git:
+                userRemoteConfigs:
+                  - url: "${PIPELINE_LIBRARY_URL}"
+                branches:
+                  - name: master
+jenkins:
+  globalNodeProperties:
+    - envVars:
+        env:
+          - key: PIPELINE_RUNTIME
+            value: "${PIPELINE_RUNTIME}"

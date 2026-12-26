@@ -1,0 +1,46 @@
+name: Shared CI
+on:
+  workflow_call:
+    inputs:
+      runs-on:
+        type: string
+        default: ubuntu-latest
+      jenkinsfile:
+        type: string
+        default: ''
+      jfr-home:
+        type: string
+        default: ''
+      cache:
+        type: boolean
+        default: true
+      opentofu-version:
+        type: string
+        default: ''
+      plugins-file:
+        type: string
+        default: ''
+      artifacts:
+        type: string
+        default: ''
+permissions:
+  contents: read
+jobs:
+  pipeline:
+    runs-on: ${{ inputs.runs-on }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: OpenProjectX/jenkins-pipelines@master
+        with:
+          jenkinsfile: ${{ inputs.jenkinsfile }}
+          jfr-home: ${{ inputs.jfr-home }}
+          cache: ${{ inputs.cache }}
+          opentofu-version: ${{ inputs.opentofu-version }}
+          plugins-file: ${{ inputs.plugins-file }}
+      - uses: actions/upload-artifact@v4
+        if: always() && inputs.artifacts != ''
+        with:
+          name: pipeline-output
+          path: ${{ inputs.artifacts }}

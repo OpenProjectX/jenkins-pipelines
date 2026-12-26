@@ -28,7 +28,7 @@ class SonarScanner implements Serializable {
                         def proxyCli   = ProxySettings.gradleCliArgs(steps, config)
                         def gradleOpts = "${config.stages?.build?.gradle?.gradleOpts ?: ''} " +
                                          "${ProxySettings.gradleJvmOpts(steps, config)}".trim()
-                        def envVars    = ['JENKINS_NODE_COOKIE=dontKillMe']
+                        def envVars    = Toolchain.isStandalone(steps) ? [] : ['JENKINS_NODE_COOKIE=dontKillMe']
                         if (gradleOpts.trim()) {
                             envVars << "GRADLE_OPTS=${gradleOpts.trim()}"
                         }

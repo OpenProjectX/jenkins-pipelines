@@ -1,0 +1,47 @@
+name: Test shared library
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  runtime:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile and test Groovy
+        run: |
+          mvn -B -ntp dependency:get -Dartifact=org.codehaus.groovy:groovy-all:2.4.21 -Dtransitive=false
+          GROOVY_JAR="$HOME/.m2/repository/org/codehaus/groovy/groovy-all/2.4.21/groovy-all-2.4.21.jar" tests/run.sh
+      - run: tests/fixture.sh
+      - uses: ./
+      - run: grep -qx hello build/hello.txt && test -s build/test-results/test/TEST-Hello.xml
+  plugins:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: tests/cache.sh
+      - uses: ./
+        with:
+          jenkinsfile: tests/plugins.Jenkinsfile
+          opentofu-version: '1.13.13'
+          plugins-file: runner/ansible-plugins.txt
+  restore:
+    needs: plugins
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./
+        id: cached
+        with:
+          jenkinsfile: tests/plugins.Jenkinsfile
+          opentofu-version: '1.13.13'
+          plugins-file: runner/ansible-plugins.txt
+      - name: Verify cross-job restore
+        run: |
+          test "${{ steps.cached.outputs.cache-hit }}" = true
+          test "${{ steps.cached.outputs.opentofu-cache-hit }}" = true

@@ -53,6 +53,108 @@ ciPipeline(
 
 The agent label can **only** be set here, not in the workflow YAML — the YAML lives in the repo, so it can only be read after a node is allocated and the workspace checked out. On a Kubernetes-cloud Jenkins the label must match a pod template label, or the build will queue forever.
 
+## GitHub Actions and standalone runs
+
+The same `.jenkins/workflows/ci.yaml` works on a Linux runner with Git and Java 21. On a cache miss the action extracts a digest-pinned Jenkinsfile Runner distribution from GHCR using Docker. A cache hit skips Docker and plugin downloads. Jenkins runs as the current user on the host, with the runner's filesystem, tools, network access and environment. Use isolated runners for untrusted code. The temporary Jenkins home has no access to your persistent Jenkins credentials by default.
+
+### Call the reusable workflow
+
+Add this to the consuming repository's `.github/workflows/ci.yml`. Private repositories must allow the caller to use the shared workflow and action.
+
+```yaml
+name: CI
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  ci:
+    uses: OpenProjectX/jenkins-pipelines/.github/workflows/ci.yml@master
+    with:
+      runs-on: ubuntu-latest
+      artifacts: |
+        **/build/libs/*.jar
+        **/build/test-results/**/*.xml
+```
+
+All inputs are optional. The workflow checks out the caller, invokes the action on `master`, and uploads the specified workspace paths even after test failures. Use the action directly to pin the shared library to a specific commit, configure secrets, or add setup and caching steps. Jenkins artifact archives and test history are temporary. Use GitHub artifact upload for anything you want to keep.
+
+### Call the action as one step
+
+```yaml
+steps:
+  - uses: actions/checkout@v4
+    with:
+      persist-credentials: false
+  - uses: OpenProjectX/jenkins-pipelines@master
+    with:
+      jenkinsfile: Jenkinsfile
+      # jfr-home: /data/Git/jenkinsfile-runner
+```
+
+Both interfaces accept `jenkinsfile` and `jfr-home`. Omit `jenkinsfile` to generate a two-line entry point calling `ciPipeline()`. Supply it to reuse a custom Jenkinsfile. A temporary Git repository registers the action's copy of the shared library as `jenkins-pipelines` on a local branch named `master`. The launcher enables local Git checkout only for that process. Use `@Library('jenkins-pipelines') _` in the entry point.
+
+### Cache and extra Jenkins plugins
+
+The action and reusable workflow enable GitHub Actions caching by default. The first job saves the runner, Jenkins core, every bundled plugin archive and any additional plugins **before** running the pipeline. Each run expands plugins into a private temporary directory. The cache excludes the checkout, Jenkins home, credentials, job configuration, expanded plugin directories and build outputs.
+
+The cache key includes runner OS, CPU architecture, the extraction script (including the image digest), and the exact contents of the optional plugin file. Changing a pin creates a new cache entry. GitHub's normal repository and branch cache scopes apply. Cache eviction simply causes another extraction. Set `cache: false` to bypass restore and save. The composite action exposes `steps.<id>.outputs.cache-hit` as `true` or `false`.
+
+To enable the Jenkins `ansiblePlaybook` step, add a file named `.jenkins/plugins.txt` to the **calling repository** with these pins from [the tested example](runner/ansible-plugins.txt).
+
+```text
+job-dsl:1.93
+ansible:635.v34b_48e979c86
+```
+
+Pass the path to the action or to the reusable workflow.
+
+```yaml
+- uses: OpenProjectX/jenkins-pipelines@master
+  with:
+    plugins-file: .jenkins/plugins.txt
+```
+
+Use one `plugin-id:version` per line. Blank lines and full-line comments are allowed. The bundled Jenkins Plugin Manager resolves required dependencies against the image's Jenkins version with `--latest false`. A requested upgrade replaces the bundled version of that plugin. Here Job DSL is already present, so Ansible needs it upgraded to 1.93. A startup check catches load failures before saving the extended cache. Review pins when updating the image. Jenkins plugins execute code, so use trusted plugin lists and keep credentials out of the file.
+
+The shared Ansible deployer still calls the host's `ansible-playbook` CLI. The Jenkins plugin is optional and also needs Ansible on the runner. To prepare a reusable directory outside GitHub Actions, run the following once with Java 21, Docker and unzip available.
+
+```bash
+JFR_PLUGINS_FILE=.jenkins/plugins.txt /data/Git/jenkins-pipelines/runner/prepare.sh /path/to/empty/jfr
+export JFR_HOME=/path/to/empty/jfr
+/data/Git/jenkins-pipelines/runner/run.sh
+```
+
+A prebuilt `jfr-home` uses its own plugins and bypasses Actions caching. Omit `plugins-file` when using it.
+
+### Run locally or on a self-hosted runner
+
+Build the optional local Jenkinsfile Runner checkout once using Maven and JDK 21. Point `jfr-home` or `JFR_HOME` at that directory to bypass Docker extraction. Alternatively, supply an extracted distribution with `app/bin/jenkinsfile-runner`, `app/jenkins` and `plugins`.
+
+```bash
+export JAVA_HOME="$HOME/.jdks/temurin-21.0.9"
+export JAVA17_HOME="$HOME/.jdks/temurin-17.0.17"
+export PATH="$JAVA_HOME/bin:$PATH"
+export JFR_HOME=/data/Git/jenkinsfile-runner
+(cd "$JFR_HOME" && mvn -B -ntp -DskipTests package)
+
+# From the checked-out application repository
+/data/Git/jenkins-pipelines/runner/run.sh
+```
+
+### Runtime behavior
+
+| Runtime | Workspace and agent | Tools and job lifecycle |
+|---|---|---|
+| `jenkins` (default for existing callers) | Optional agent label, Jenkins checkout and cleanup | Jenkins job properties, ANSI color, PR notifications, pod containers or Jenkins-managed tools |
+| `standalone` (local launcher) | Existing working tree, built-in executor, outputs retained | Host tools, no Jenkins job properties or PR notifications |
+| `github-actions` (action) | Same as standalone | Maps GitHub run, branch, tag and PR metadata, sets `GIT_COMMIT` from HEAD, uses the Actions job status |
+
+- `ciPipeline(runtime: 'standalone')` overrides `PIPELINE_RUNTIME`. Use `skipCheckout: true` for an existing checkout on Jenkins. Set it to `false` on standalone only when providing a real SCM. The launcher's default SCM contains only its entry point.
+- Standalone runs ignore Jenkins agent labels and pod containers, even on Kubernetes-hosted runners. For Java and Node, set `JAVA17_HOME` or `NODE22_HOME`, use runner variables such as `JAVA_HOME_17_X64`, or have the requested major version available on PATH. The default Gradle build requires JDK 17 and `./gradlew`. Install any other CLIs your stages use.
+- GitHub PR runs skip the library's Publish and Deploy stages. Build scripts can still execute arbitrary commands. Keep privileged credentials out of untrusted builds.
+- For trusted jobs, pass an absolute `PIPELINE_CASC` path as an action environment variable to add Jenkins Configuration as Code settings, such as credential IDs backed by explicitly passed secrets. Optional plugin-dependent stages such as SonarQube require a distribution with the corresponding plugins and configuration. A SonarQube webhook gate needs a reachable Jenkins instance.
+- Run `tests/run.sh` with `GROOVY_JAR` pointing to Groovy All 2.4.21. The test workflow also exercises the action with a small Java compilation and JUnit XML fixture.
+
 ## Pipeline stages
 
 Stages run in this order. Each is driven by its section under `stages:` in the workflow YAML.
@@ -64,7 +166,7 @@ Stages run in this order. Each is driven by its section under `stages:` in the w
 | Build | yes | Builds with the configured tool (`gradle` \| `maven` \| `nodejs` \| `docker`), optionally archives artifacts |
 | Unit Test | yes | Runs tests with the same tool, always publishes JUnit results |
 | Scan | no | SonarQube analysis (with quality-gate wait) and/or Trivy image scan; runs both in parallel when both are enabled |
-| Deploy | no | Deploys to every environment whose `branches` patterns match the current branch, via `helm`, `helmfile`, `kustomize`, `ansible` (VMs), or `terraform` |
+| Deploy | no | Deploys to every environment whose `branches` patterns match the current branch, via `helm`, `helmfile`, `kustomize`, `ansible` (VMs), `terraform`, or `opentofu` |
 | Integration Test | no | Runs an arbitrary shell command with a timeout, publishes JUnit results |
 | PR Gate | yes (PR builds only) | Reports build status back to GitHub or Bitbucket; final status is always sent, even on failure |
 
@@ -381,6 +483,27 @@ deploy:
 
 The legacy per-release `tool: helm` / `kustomize` entries keep working — prefer helmfile when one deploy unit spans multiple releases.
 
+**OpenTofu.** Set an exact version in the GitHub action or reusable workflow. Omit the input to skip installation. Other agents need `tofu` on PATH.
+
+```yaml
+- uses: OpenProjectX/jenkins-pipelines@master
+  with:
+    opentofu-version: '1.13.13'
+```
+
+Configure an environment under `stages.deploy.environments` in `.jenkins/workflows/ci.yaml`.
+
+```yaml
+- name: infra
+  branches: ["master"]
+  tool: opentofu
+  opentofu:
+    dir: infra
+    command: plan
+```
+
+The deployer runs `tofu init` followed by the explicit command (`validate`, `plan`, `apply` or `destroy`). The remaining options match Terraform below. Destroy requires `opentofu.autoApprove: true`. The CLI uses a separate cache keyed by version, OS and architecture. Committed `.terraform.lock.hcl` files enable a provider cache keyed by their contents. State, plans and the working directory are excluded. Set `cache: false` to bypass these caches and the runner cache.
+
 **Terraform.** `tool: terraform` runs `init` + the command against a working directory whose state lives in its configured backend (S3, Terraform Cloud, ...). `apply`/`destroy` always run with `-auto-approve` (CI is non-interactive); `destroy` additionally requires `autoApprove: true`. Rollback is git-based (revert + redeploy):
 
 ```yaml
@@ -398,7 +521,7 @@ deploy:
         initArgs: "-backend-config=..."  # optional
 ```
 
-**VM deployments (ansible).** For non-Kubernetes targets, `tool: ansible` runs the repo's playbook via the Jenkins ansible plugin (the `ansible` CLI lives on the recommended agent image). The playbook owns the on-VM contract — download the artifact from the release registry by URL, install, switch, restart, health-gate — and receives `artifact_url` / `artifact_version` (auto-set from the release stage) as extra vars; `rollback()` re-runs the playbook with `rollback=true`:
+**VM deployments (Ansible).** Set `tool: ansible` to run `ansible-playbook` directly on the agent. Install Python 3 and Ansible on the runner. The Jenkins Ansible plugin is no longer required. The playbook owns installation, restart and health checks. The library defaults `artifact_version` to `RELEASE_VERSION` and passes `rollback=true` on rollback. Set `artifact_url` explicitly in `extraVars`.
 
 ```yaml
 deploy:
@@ -411,16 +534,16 @@ deploy:
         inventory: deploy/ansible/inventory/prod.ini
         credentialsId: vm-ssh-key              # Jenkins SSH private key credential
         limit: rlist                           # optional host/group subset
+        hostKeyChecking: true                  # provision known_hosts on the runner
         extraVars:
           artifact_url: "https://github.com/org/repo/releases/download/v${RELEASE_VERSION}/app"
         secretVars:                            # Jenkins secret text -> extra var
           cf_api_token: cloudflare-api-token
 ```
 
-`secretVars` maps an extra-var name to a **secret text** credential, for the
-credentials a playbook needs of its own — a DNS API token, a certificate, a
-registry password — so they live in Jenkins rather than in the repo or on the
-command line.
+Omit `credentialsId` to use the runner's SSH configuration. With a Jenkins SSH private key credential the CLI receives the key file and username. Encrypted keys also require OpenSSH `ssh-agent` and `ssh-add`. Host key checking remains disabled by default for compatibility. Enable it as shown above with trusted host keys.
+
+`secretVars` maps playbook variable names to Jenkins secret text IDs. For private release downloads, `tokenCredentialsId` maps a username/password credential's password to `artifact_token`. The launcher passes these values through a temporary JSON file with mode `0600` and removes it when the command finishes. The CLI receives only the file path. On Jenkinsfile Runner, configure these credential IDs through `PIPELINE_CASC`.
 
 A credential's *kind* decides how it can be bound, so anything that is not secret
 text goes through `credentialVars`:
@@ -505,6 +628,6 @@ All classes take the pipeline `steps` object in their constructor and must imple
 Controller/agent tooling assumed by the stages you enable:
 
 - **Plugins**: Pipeline Utility Steps (`readYaml`), AnsiColor, JUnit, Workspace Cleanup; SonarQube Scanner (`withSonarQubeEnv`), GitHub Notify (`githubNotify`), Bitbucket Build Status Notifier (`bitbucketStatusNotify`), Config File Provider (Maven `settingsId`), NodeJS plugin — each only if the matching feature is used.
-- **Agent tools**: `git` (plus `git-lfs` if enabled), the selected build tool (`./gradlew` wrapper, `./mvnw` or `mvn`, node/npm/yarn/bun, docker), `trivy`, `helm`, `kubectl`, `helmfile` as applicable. For Kubernetes pod agents, the recommended `jnlp` image is `ghcr.io/openprojectx/jenkins-build-agent:latest`.
+- **Agent tools**: `git` (plus `git-lfs` if enabled), Python 3 and `ansible-playbook` for VM deployment, the selected build tool (`./gradlew` wrapper, `./mvnw` or `mvn`, node/npm/yarn/bun, docker), `trivy`, `helm`, `kubectl`, `helmfile` as applicable. For Kubernetes pod agents, the recommended `jnlp` image is `ghcr.io/openprojectx/jenkins-build-agent:latest`.
 - **Tool installations**: JDKs named `jdk-<version>` and NodeJS installations named `NodeJS-<version>` when `jdkVersion`/`nodeVersion` are set.
 - **Credentials**: secret text / username-password / secret file credentials for build & unit-test env injection; kubeconfig file credentials for deploy; GitHub/Bitbucket tokens for the PR gate.
