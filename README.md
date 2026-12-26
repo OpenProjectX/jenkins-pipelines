@@ -650,3 +650,8 @@ Repository code is untrusted. Use ephemeral runners without secrets, cloud ident
 or OIDC token permissions. Environment checks are a safeguard, not isolation.
 Use a separate trusted workflow for live AWS operations. The legacy deploy stage
 can auto-apply and is unsuitable for privileged infrastructure workflows.
+
+On GitHub-hosted Linux x64, set `infrastructure-checks: 'true'` to run Gitleaks
+on the checkout and recursive TFLint before Jenkins starts. Both downloads are
+pinned by version and verified against SHA-256. This checks the working tree,
+not Git history. To reproduce locally, run `runner/check-infrastructure.sh path/to/repository`.

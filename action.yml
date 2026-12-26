@@ -1,6 +1,9 @@
 name: Jenkins Pipelines
 description: Run the shared CI workflow on a checked-out Linux workspace with Jenkinsfile Runner
 inputs:
+  infrastructure-checks:
+    description: Scan checkout for secrets and lint OpenTofu on credential-free Linux x64 runners.
+    default: 'false'
   jenkinsfile:
     description: Optional Jenkinsfile path. Defaults to a generated ciPipeline() entry point.
     default: ''
@@ -26,6 +29,10 @@ outputs:
 runs:
   using: composite
   steps:
+    - name: Run infrastructure checks
+      if: inputs.infrastructure-checks == 'true'
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/runner/check-infrastructure.sh"'
     - name: Select Jenkinsfile Runner distribution
       id: dist
       shell: bash
