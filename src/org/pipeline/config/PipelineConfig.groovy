@@ -23,6 +23,7 @@ class PipelineConfig implements Serializable {
             build             : [
                 enabled : true,
                 tool    : 'gradle',
+                android : [module: 'app', variant: 'debug', format: 'apk'],
                 gradle  : [
                     tasks      : 'clean build -x test',
                     jdkVersion : '17',

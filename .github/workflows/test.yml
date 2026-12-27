@@ -45,3 +45,54 @@ jobs:
         run: |
           test "${{ steps.cached.outputs.cache-hit }}" = true
           test "${{ steps.cached.outputs.opentofu-cache-hit }}" = true
+  builders:
+    strategy:
+      matrix:
+        tool: [android, shell]
+      fail-fast: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Create Android project
+        if: matrix.tool == 'android'
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          tests/android-fixture.sh
+      - name: Create Go project with custom commands
+        if: matrix.tool == 'shell'
+        run: |
+          mkdir -p service .jenkins/workflows
+          echo 'package main' > service/main.go
+          echo 'func main() { println("hello") }' >> service/main.go
+          echo 'package main' > service/main_test.go
+          echo 'import "testing"' >> service/main_test.go
+          echo 'func TestMainOutput(t *testing.T) { main() }' >> service/main_test.go
+          cat > .jenkins/workflows/ci.yaml <<'YAML'
+          stages:
+            build:
+              tool: shell
+              shell:
+                workingDirectory: service
+                env:
+                  OUTPUT: hello
+                command: |
+                  go mod init example.org/hello
+                  go build -o "$OUTPUT" .
+            unit-test:
+              shell:
+                command: |
+                  go test ./...
+                  "./$OUTPUT" 2> tested.txt
+          YAML
+      - uses: ./
+      - name: Verify Android APK and unit test results
+        if: matrix.tool == 'android'
+        run: |
+          test -s app/build/outputs/apk/debug/app-debug.apk
+          grep -q 'tests="1".*failures="0".*errors="0"' app/build/test-results/testDebugUnitTest/TEST-SmokeTest.xml
+      - name: Verify shell output
+        if: matrix.tool == 'shell'
+        run: grep -qx hello service/tested.txt

@@ -25,7 +25,7 @@ stages:
   # ── Build ────────────────────────────────────────────────────────────────────
   build:
     enabled: true
-    tool: gradle                 # gradle | maven | nodejs | docker
+    tool: gradle                 # gradle | maven | nodejs | docker | android | shell
     # On Kubernetes pod agents, run build/test/scan steps inside this pod
     # container (its image provides the JDK/tools). Ignored on classic agents,
     # which fall back to jdkVersion / nodeVersion tool installations instead —
@@ -42,6 +42,12 @@ stages:
       #   host: 192.168.0.89
       #   port: 10809
       #   noProxy: "localhost,127.0.0.1,.svc.cluster.local"
+    # android:                    # tool: android uses these defaults
+    #   module: app
+    #   variant: debug
+    #   format: apk               # or aab
+    # shell:                      # tool: shell for custom scripts
+    #   command: ./ci/build.sh    # optional test command under unit-test.shell
     # maven:
     #   goals: "clean package -DskipTests"
     #   mavenOpts: "-Xmx2g"

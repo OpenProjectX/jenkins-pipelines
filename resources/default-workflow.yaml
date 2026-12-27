@@ -39,6 +39,11 @@ stages:
     # Omit container when the Kubernetes pod template uses the all-in-one
     # ghcr.io/openprojectx/jenkins-build-agent image as its jnlp container.
     # Set container only for legacy sidecar pod templates, e.g. container: jdk17.
+    android:
+      module: app
+      variant: debug
+      format: apk
+    # For tool: shell, set shell.command to a script path or multiline command.
     gradle:
       tasks: "clean build -x test"
       jdkVersion: "17"

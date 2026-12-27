@@ -65,7 +65,7 @@ class GradleBuilder implements BuildTool, Serializable {
      * from Jenkins' ProcessTreeKiller at the end of the build, so they stay
      * warm on long-running agents and later builds reuse them.
      */
-    private void runGradle(Map config, String label, String tasks) {
+    void runGradle(Map config, String label, String tasks) {
         def gc         = config.stages?.build?.gradle ?: [:]
         def opts       = gc.gradleOpts ?: ''
         def proxyCli   = ProxySettings.gradleCliArgs(steps, config)

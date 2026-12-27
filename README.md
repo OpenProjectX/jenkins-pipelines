@@ -163,7 +163,7 @@ Stages run in this order. Each is driven by its section under `stages:` in the w
 |---|---|---|
 | Checkout | yes | `checkout scm`, optional submodules / Git LFS, prints commit info |
 | Release | no | Classifies the build as `snapshot` or `formal` and exports `RELEASE_TYPE`, `RELEASE_VERSION`, `IMAGE_TAG`, `BRANCH_SLUG`, and `SHORT_SHA` |
-| Build | yes | Builds with the configured tool (`gradle` \| `maven` \| `nodejs` \| `docker`), optionally archives artifacts |
+| Build | yes | Builds with the configured tool (`gradle` \| `maven` \| `nodejs` \| `docker` \| `android` \| `shell`), optionally archives artifacts |
 | Unit Test | yes | Runs tests with the same tool, always publishes JUnit results |
 | Scan | no | SonarQube analysis (with quality-gate wait) and/or Trivy image scan; runs both in parallel when both are enabled |
 | Deploy | no | Deploys to every environment whose `branches` patterns match the current branch, via `helm`, `helmfile`, `kustomize`, `ansible` (VMs), `terraform`, or `opentofu` |
@@ -202,7 +202,7 @@ Set `stages.build.tool` and configure the matching block:
 
 ```yaml
 build:
-  tool: gradle            # gradle | maven | nodejs | docker
+  tool: gradle            # gradle | maven | nodejs | docker | android | shell
   # container: jdk17      # legacy k8s sidecar only; omit for the all-in-one jnlp agent
   prePull:                # docker pull into the agent daemon before the build
     - ghcr.io/openprojectx/dockerhub/library/eclipse-temurin:17-jdk
@@ -243,6 +243,72 @@ build:
 Unit-test commands are configured separately under `stages.unit-test.<tool>` (`gradle.tasks`, `maven.goals`, `nodejs.testScript`, `docker.command`). Docker builds skip unit tests unless `unit-test.docker.command` is set.
 
 `build.prePull` runs `docker pull` on the listed images before the build — required when the build expects images to already exist in the agent's daemon (e.g. a Quarkus Jib build with a `docker://` base image, where Jib inspects but never pulls), and useful to warm the agent's docker-graph cache in general.
+
+### Android applications
+
+For a standard Android app with a Gradle wrapper at the repository root, the entire `.jenkins/workflows/ci.yaml` can be:
+
+```yaml
+stages:
+  build:
+    tool: android
+```
+
+This runs `./gradlew :app:assembleDebug` and `./gradlew :app:testDebugUnitTest` with JDK 17.
+The agent needs the Android SDK and the platform required by the project. The project
+owns SDK versions, dependencies and signing. The unit test stage collects Gradle JUnit XML.
+Device tests require a separate emulator or device.
+
+For a flavored release bundle in a subdirectory, override only the relevant settings.
+
+```yaml
+stages:
+  build:
+    tool: android
+    android:
+      workingDirectory: mobile   # directory containing gradlew
+      module: app                # nested paths such as :client:app also work
+      variant: demoRelease       # default debug
+      format: aab                # apk (assemble) or aab (bundle)
+    gradle:
+      jdkVersion: "17"
+    archiveArtifacts: "mobile/app/build/outputs/bundle/**/*.aab"
+```
+
+This selects `:app:bundleDemoRelease` and `:app:testDemoReleaseUnitTest`.
+Set `stages.unit-test.enabled: false` to skip local tests. Gradle options and proxy
+settings use the existing `build.gradle` block. For GitHub downloads, set the reusable
+workflow's `artifacts` input to the desired workspace-relative glob, such as
+`app/build/outputs/apk/debug/*.apk`. A standalone Jenkins archive is temporary.
+
+### Custom builds
+
+Use `tool: shell` for a project script, a Makefile or any toolchain available on
+the agent. For example, a Go project can use:
+
+```yaml
+stages:
+  build:
+    tool: shell
+    shell:
+      workingDirectory: service
+      env:
+        CGO_ENABLED: "0"
+      command: |
+        mkdir -p dist
+        go build -o dist/server ./cmd/server
+    archiveArtifacts: "service/dist/server"
+  unit-test:
+    shell:
+      command: go test ./...
+```
+
+Only `build.shell.command` is required. It can be a single line such as
+`./ci/build.sh`. The optional test command inherits the build directory and
+environment, with per-test overrides. Each command runs in a separate Jenkins
+`sh` step. Use a shebang for Bash-specific scripts. A failing command fails
+its stage. Use stage credentials for secrets and keep archive and test report
+patterns relative to the workspace root.
 
 ### Injecting credentials
 
@@ -599,7 +665,7 @@ vars/                        # Pipeline steps (the library's public API)
   prGateStage.groovy
 src/org/pipeline/
   config/                    # PipelineConfig (defaults) + YamlConfigLoader (load & deep-merge)
-  build/                     # BuildTool interface, factory, Gradle/Maven/Nodejs builders
+  build/                     # BuildTool interface, factory, Gradle, Android, Maven, Node.js, Docker and shell builders
   deploy/                    # Deployer interface, factory, Helm/Kustomize deployers
   scan/                      # SonarScanner, TrivyScanner
   prgate/                    # PrGate interface, factory, GitHub/Bitbucket gates
