@@ -2,11 +2,15 @@
 node {
     def config = [stages: [
         build: [tool: 'helm', helm: [charts: ['charts/web', 'charts/worker'], appVersion: '${IMAGE_TAG}']],
-        release: [publish: [provider: 'github', helm: [enabled: true, repositoryIndex: true]]],
+        release: [formal: [tags: ['v*'], imageTag: 'build-17'],
+                  publish: [provider: 'github', helm: [enabled: true, repositoryIndex: true]]],
         deploy: [environments: [[name: 'local', tool: 'helmfile', helmfile: [command: 'template']]]]
     ]]
     sh 'tests/helm-fixture.sh'
-    withEnv(['RELEASE_VERSION=1.2.3', 'IMAGE_TAG=build-17']) {
+    withEnv(['TAG_NAME=v1.2.3']) {
+        releaseStage(config)
+        assert env.RELEASE_TYPE == 'formal'
+        assert env.RELEASE_VERSION == '1.2.3'
         buildStage(config)
         unitTestStage(config)
         deployStage(config)
@@ -17,7 +21,7 @@ node {
             helm package charts/web -d older
             helm repo index older --url https://example.org/old
         '''
-        withEnv(["PATH+MOCK=${pwd()}/test-bin", 'GH_TOKEN=fixture', 'GIT_URL=https://github.com/example/charts', 'TAG_NAME=v1.2.3']) {
+        withEnv(["PATH+MOCK=${pwd()}/test-bin", 'GH_TOKEN=fixture', 'GIT_URL=https://github.com/example/charts']) {
             sh 'test "$(command -v gh)" -ef test-bin/gh && test "$(command -v curl)" -ef test-bin/curl'
             publishRelease(config)
             sh 'cp older/index.yaml previous.yaml'

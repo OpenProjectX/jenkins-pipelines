@@ -1,0 +1,50 @@
+name: Release Helm charts
+on:
+  workflow_call:
+    inputs:
+      pages:
+        type: boolean
+        default: false
+permissions: {}
+# Serialize index reads and Pages deployments for this repository.
+concurrency:
+  group: helm-release-${{ github.repository }}
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: OpenProjectX/jenkins-pipelines@07cd152624d8f1799f01966e9f3e11fa877f9689
+        with:
+          helm: 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Stage only the generated repository index
+        if: inputs.pages
+        run: |
+          test -s dist/helm-pages/index.yaml
+          mkdir "$RUNNER_TEMP/chart-site"
+          cp dist/helm-pages/index.yaml "$RUNNER_TEMP/chart-site/"
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        if: inputs.pages
+        with:
+          path: ${{ runner.temp }}/chart-site
+  pages:
+    needs: release
+    if: inputs.pages
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        id: deploy

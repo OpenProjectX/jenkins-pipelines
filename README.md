@@ -163,7 +163,7 @@ Stages run in this order. Each is driven by its section under `stages:` in the w
 |---|---|---|
 | Checkout | yes | `checkout scm`, optional submodules / Git LFS, prints commit info |
 | Release | no | Classifies the build as `snapshot` or `formal` and exports `RELEASE_TYPE`, `RELEASE_VERSION`, `IMAGE_TAG`, `BRANCH_SLUG`, and `SHORT_SHA` |
-| Build | yes | Builds with the configured tool (`gradle` \| `maven` \| `nodejs` \| `docker` \| `android` \| `shell`), optionally archives artifacts |
+| Build | yes | Builds with the configured tool (`gradle` \| `maven` \| `nodejs` \| `docker` \| `android` \| `shell` \| `helm`), optionally archives artifacts |
 | Unit Test | yes | Runs tests with the same tool, always publishes JUnit results |
 | Scan | no | SonarQube analysis (with quality-gate wait) and/or Trivy image scan; runs both in parallel when both are enabled |
 | Deploy | no | Deploys to every environment whose `branches` patterns match the current branch, via `helm`, `helmfile`, `kustomize`, `ansible` (VMs), `terraform`, or `opentofu` |
@@ -202,7 +202,7 @@ Set `stages.build.tool` and configure the matching block:
 
 ```yaml
 build:
-  tool: gradle            # gradle | maven | nodejs | docker | android | shell
+  tool: gradle            # gradle | maven | nodejs | docker | android | shell | helm
   # container: jdk17      # legacy k8s sidecar only; omit for the all-in-one jnlp agent
   prePull:                # docker pull into the agent daemon before the build
     - ghcr.io/openprojectx/dockerhub/library/eclipse-temurin:17-jdk
@@ -243,6 +243,81 @@ build:
 Unit-test commands are configured separately under `stages.unit-test.<tool>` (`gradle.tasks`, `maven.goals`, `nodejs.testScript`, `docker.command`). Docker builds skip unit tests unless `unit-test.docker.command` is set.
 
 `build.prePull` runs `docker pull` on the listed images before the build — required when the build expects images to already exist in the agent's daemon (e.g. a Quarkus Jib build with a `docker://` base image, where Jib inspects but never pulls), and useful to warm the agent's docker-graph cache in general.
+
+### Package and release Helm charts
+
+Use `tool: helm` to build one or more charts. For example, configure
+`.jenkins/workflows/ci.yaml` as follows.
+
+```yaml
+stages:
+  build:
+    tool: helm
+    helm:
+      charts: [charts/web, charts/worker]
+  release:
+    enabled: true
+    formal:
+      branches: []
+      tags: ["v*"]
+    publish:
+      provider: github
+      helm:
+        enabled: true
+        repositoryIndex: true
+```
+
+Each chart runs through `helm dependency build`, `helm lint` and `helm package`.
+The unit test stage renders each resulting archive with `helm template`.
+Keep dependency locks in source control and configure private chart repositories
+on the runner before invoking the action. Packages go to `dist/helm/`. Only the
+packages produced in this build are added to the explicit `publish.artifacts`
+list. Disable the release stage for a packaging-only job.
+
+A tag such as `v1.2.3` sets both chart version and appVersion to `1.2.3`.
+Without a release version the builder preserves Chart.yaml. Override
+`build.helm.version` or `build.helm.appVersion` independently, e.g.
+`appVersion: "${IMAGE_TAG}"`. An empty override keeps that Chart.yaml field.
+Formal branch builds without a version use `0.0.<build>-g<short-sha>` for Helm.
+Leave `formal.branches` empty for tag-only publication as in this example.
+
+On GitHub, pass `helm: true` to the action or shared CI workflow for the
+checksum-pinned Helm, Helmfile and helm-diff tools on Linux x64 and arm64.
+They share a dedicated cache keyed by architecture and installer contents.
+Set `cache: false` to skip caching. For local or managed Jenkins jobs install
+the tools on PATH and provide the GitHub username/password credential.
+
+For trusted release tags use a separate caller workflow:
+
+```yaml
+name: Release charts
+on:
+  push:
+    tags: ['v*']
+jobs:
+  release:
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
+    uses: OpenProjectX/jenkins-pipelines/.github/workflows/helm-release.yml@master
+    with:
+      pages: true
+```
+
+The release job provides the caller's GitHub token as `GH_TOKEN` to the pipeline.
+Protect release tags and only run trusted code with write permissions. Ordinary
+shared CI stays read-only. For release assets alone, omit `pages: true`,
+`repositoryIndex: true` and the Pages and ID token permissions.
+
+**Pages publishes a dedicated chart repository and replaces the site.** Use a
+public repository with GitHub Actions selected as its Pages source, and allow
+release tags in the `github-pages` environment. The publisher merges the prior
+index from `https://OWNER.github.io/REPO/index.yaml` and writes
+`dist/helm-pages/index.yaml` with GitHub Release download URLs. For a custom
+domain set `release.publish.helm.repositoryUrl` to the HTTPS site root. A 404
+starts a fresh index. Other download failures stop publication. The Pages job
+uploads only the generated index. Publish one release at a time.
 
 ### Android applications
 
@@ -532,7 +607,7 @@ deploy:
 
 Helm deploys use `helm upgrade --install --create-namespace`; Kustomize uses `kubectl apply -k` followed by `kubectl rollout status`. Both deployers also implement `rollback()`.
 
-**Helmfile (multi-release deploys).** For deploys that fan out to several releases, `tool: helmfile` runs one state file (the helmfile CLI ships on the recommended agent image; helm-diff is auto-installed on first apply). Values are injected with `--state-values-set` and read in the state file as `{{ .Values.image_tag }}`; versioning lives in git, so rollback = revert + redeploy:
+**Helmfile (multi-release deploys).** For deploys that fan out to several releases, `tool: helmfile` runs one state file (the helmfile CLI ships on the recommended agent image; the optional GitHub Actions `helm: true` setup includes helm-diff). Values are injected with `--state-values-set` and read in the state file as `{{ .Values.image_tag }}`; versioning lives in git, so rollback = revert + redeploy:
 
 ```yaml
 deploy:

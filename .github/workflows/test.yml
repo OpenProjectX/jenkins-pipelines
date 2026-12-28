@@ -107,3 +107,9 @@ jobs:
         with:
           helm: 'true'
           jenkinsfile: tests/helm.Jenkinsfile
+  helm-reusable:
+    needs: helm
+    uses: ./.github/workflows/ci.yml
+    with:
+      helm: true
+      jenkinsfile: tests/helm.Jenkinsfile
