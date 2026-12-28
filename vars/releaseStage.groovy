@@ -17,7 +17,7 @@ def call(Map config) {
     env.BRANCH_SLUG = branchSlug
     env.SHORT_SHA = shortSha
 
-    def version = releaseVersion(releaseType, profile, branchSlug, shortSha)
+    def version = releaseVersion(releaseType, profile, branchSlug, shortSha, config.stages?.build?.tool == 'helm')
     env.RELEASE_VERSION = version
 
     def imageTag = imageTag(profile, version)
@@ -47,7 +47,7 @@ private String classify(Map rc, String branch, String tag) {
     return rc.defaultType ?: 'snapshot'
 }
 
-private String releaseVersion(String releaseType, Map profile, String branchSlug, String shortSha) {
+private String releaseVersion(String releaseType, Map profile, String branchSlug, String shortSha, boolean helm) {
     def template = profile.version
     if (!template) {
         template = releaseType == 'formal' ? '${TAG_NAME}' : '0.0.0-${BRANCH_SLUG}.${BUILD_NUMBER}.${SHORT_SHA}'
@@ -59,6 +59,8 @@ private String releaseVersion(String releaseType, Map profile, String branchSlug
     }
 
     if (releaseType == 'formal') {
+        // Helm versions must be SemVer even on branch prereleases without a tag.
+        if (helm) return "0.0.${env.BUILD_NUMBER}-g${shortSha}"
         return "${env.BUILD_NUMBER}.${shortSha}"
     }
     return "0.0.0-${branchSlug}.${env.BUILD_NUMBER}.${shortSha}"

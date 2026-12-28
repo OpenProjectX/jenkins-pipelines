@@ -31,36 +31,78 @@ def call(Map config) {
     }
 
     def artifacts = EnvTemplate.resolveList(pc.artifacts ?: [], this)
+    def helm = pc.helm ?: [:]
+    def charts = []
+    if (helm.enabled == true) {
+        charts = config.helmPackages ?: []
+        if (!charts || config.stages.build?.tool != 'helm') {
+            error('release.publish.helm requires packages produced by tool: helm in this run')
+        }
+        artifacts.addAll(charts)
+    }
     if (!artifacts) {
         echo('[Publish] no artifacts configured; skipping')
         return
     }
 
-    def tag = "v${env.RELEASE_VERSION}"
-    def repo = githubRepo()
-    def prerelease = !env.TAG_NAME
-
-    echo("[Publish] ${repo} tag=${tag} artifacts=${artifacts.size()} prerelease=${prerelease}")
-
-    withCredentials([usernamePassword(
-        credentialsId   : pc.credentialsId ?: 'github',
-        usernameVariable: 'GH_USER',
-        passwordVariable: 'GH_TOKEN'
-    )]) {
-        // Branch builds have no tag yet — create it on the remote via the gh
-        // API (raw `git push` has no credentials here), idempotently.
-        sh(label: 'Ensure release tag', script:
-            "gh api repos/${repo}/git/ref/refs/tags/${tag} >/dev/null 2>&1 || " +
-            "(git tag ${tag} && gh api repos/${repo}/git/refs -f ref=refs/tags/${tag} -f sha=\$(git rev-parse HEAD))")
-
-        sh(label: 'Ensure GitHub release', script:
-            "gh release view ${tag} -R ${repo} >/dev/null 2>&1 || " +
-            "gh release create ${tag} -R ${repo} --title ${tag} --generate-notes" +
-            "${prerelease ? ' --prerelease' : ''}")
-
-        sh(label: 'Upload artifacts', script:
-            "gh release upload ${tag} -R ${repo} --clobber ${artifacts.collect { "'${it}'" }.join(' ')}")
+    String tag = "v${env.RELEASE_VERSION}"
+    String repo = githubRepo()
+    if (!(tag ==~ /v[A-Za-z0-9_.+-]+/) || !(repo ==~ /[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+/)) {
+        error('Invalid GitHub release version or repository')
     }
+    if (artifacts.any { !it || it.startsWith('-') }) error('Expected explicit release artifact paths')
+    if (charts && helm.repositoryIndex == true) {
+        String url = helm.repositoryUrl ?: "https://${repo.split('/')[0]}.github.io/${repo.split('/')[1]}"
+        withEnv(["REPO_URL=${url}", "DOWNLOAD_URL=https://github.com/${repo}/releases/download/${tag}"]) {
+            sh(label: 'Prepare Helm repository index', script: '''#!/bin/bash
+set -euo pipefail
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+mkdir "$tmp/charts"
+code=$(curl -fsSL --retry 3 --proto '=https' --proto-redir '=https' -o "$tmp/previous.yaml" -w '%{http_code}' "${REPO_URL%/}/index.yaml") || [[ $code == 404 ]]
+merge=()
+case "$code" in
+    200) merge=(--merge "$tmp/previous.yaml") ;;
+    404) echo 'Starting a new Helm repository index' ;;
+    *) exit 1 ;;
+esac
+cp -- ''' + paths(charts) + ''' "$tmp/charts/"
+helm repo index "$tmp/charts" --url "$DOWNLOAD_URL" "${merge[@]}"
+mkdir -p dist/helm-pages
+mv -T "$tmp/charts/index.yaml" dist/helm-pages/index.yaml
+''')
+        }
+    }
+    echo("[Publish] ${repo} tag=${tag} artifacts=${artifacts.size()}")
+    def publish = {
+        withEnv(["RELEASE_REPO=${repo}", "RELEASE_TAG=${tag}"]) {
+            sh(label: 'Publish GitHub release', script: '''#!/bin/bash
+set -euo pipefail
+set -- ''' + paths(artifacts) + '''
+for file; do test -f "$file" || { echo "Missing artifact: $file" >&2; exit 1; }; done
+target=$(git rev-parse HEAD)
+if gh release view "$RELEASE_TAG" -R "$RELEASE_REPO" >/dev/null 2>&1; then
+    existing=$(gh api "repos/$RELEASE_REPO/commits/$RELEASE_TAG" --jq .sha)
+    [[ $existing == "$target" ]] || { echo 'Release tag points to a different commit' >&2; exit 1; }
+    gh release upload "$RELEASE_TAG" -R "$RELEASE_REPO" --clobber "$@"
+else
+    gh release create "$RELEASE_TAG" -R "$RELEASE_REPO" --target "$target" --title "$RELEASE_TAG" --generate-notes ''' +
+                (env.TAG_NAME ? '--verify-tag' : '--prerelease') + ''' "$@"
+fi
+''')
+        }
+    }
+    if (env.PIPELINE_RUNTIME == 'github-actions' && !pc.credentialsId) {
+        if (!env.GH_TOKEN) error('Pass GH_TOKEN with contents: write on a trusted GitHub release job')
+        publish()
+    } else {
+        withCredentials([usernamePassword(credentialsId: pc.credentialsId ?: 'github',
+            usernameVariable: 'GH_USER', passwordVariable: 'GH_TOKEN')]) { publish() }
+    }
+}
+
+private String paths(List files) {
+    files.collect { file -> "'" + file.replace("'", "'\"'\"'") + "'" }.join(' ')
 }
 
 private String githubRepo() {
