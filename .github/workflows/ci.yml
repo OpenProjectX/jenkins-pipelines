@@ -17,6 +17,9 @@ on:
       opentofu-version:
         type: string
         default: ''
+      galaxy-requirements:
+        type: string
+        default: ''
       plugins-file:
         type: string
         default: ''
@@ -32,12 +35,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: OpenProjectX/jenkins-pipelines@b59ba386a128290eeb74831daa4f2764a855b70c
+      - uses: OpenProjectX/jenkins-pipelines@9badbf6a2408a4cbd6afa7d225768d04f9ac3621
         with:
           jenkinsfile: ${{ inputs.jenkinsfile }}
           jfr-home: ${{ inputs.jfr-home }}
           cache: ${{ inputs.cache }}
           opentofu-version: ${{ inputs.opentofu-version }}
+          galaxy-requirements: ${{ inputs.galaxy-requirements }}
           plugins-file: ${{ inputs.plugins-file }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && inputs.artifacts != ''
