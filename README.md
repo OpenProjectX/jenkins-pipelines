@@ -730,3 +730,21 @@ On GitHub-hosted Linux x64, set `infrastructure-checks: 'true'` to run Gitleaks
 on the checkout and recursive TFLint before Jenkins starts. Both downloads are
 pinned by version and verified against SHA-256. This checks the working tree,
 not Git history. To reproduce locally, run `runner/check-infrastructure.sh path/to/repository`.
+
+### Application-owned Nginx sites
+
+After checkout, use the repository's `nginx-site` composite action in a
+master push or manual master job with contents read permission. Pin the
+action revision. Use a dedicated per-site SSH key registered by nginx-vm.
+The host fixes the site, domain, upstream and health probes. The action
+checks the master SHA and sends the committed file and its SHA-256 over SSH.
+Serialize deployments with a site-specific concurrency group.
+
+```yaml
+- uses: OpenProjectX/jenkins-pipelines/nginx-site@master
+  with:
+    host: 77.216.255.229
+    site: deploy/host/nginx.conf
+    known-hosts: deploy/known_hosts
+    ssh-key: ${{ secrets.NGINX_SITE_KEY }}
+```
