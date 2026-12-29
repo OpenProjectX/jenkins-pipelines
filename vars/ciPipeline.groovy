@@ -49,6 +49,14 @@ private void runPipeline(Map params, PipelineRuntime runtime) {
             checkoutStage(config)
         }
 
+        if (params.containsKey('rollbackEnvironment')) {
+            if (runtime.isPullRequest(env) || env.CHANGE_ID) error('Rollback unavailable in pull requests')
+            stage('Rollback') {
+                this.deployStage.rollback(config, params.rollbackEnvironment as String)
+            }
+            return
+        }
+
         timeout(time: config.options?.timeout ?: 60, unit: 'MINUTES') {
             runtime.runStages(this) {
 

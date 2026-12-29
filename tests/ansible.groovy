@@ -90,3 +90,29 @@ try {
     assert expected.message.contains('FAILED')
 }
 println 'Ansible CLI deployment, rollback and failure tests passed'
+
+// Exercise real playbook failure and recovery via the shared stage, without a VM.
+def marker = new File(temp, 'recovered')
+playbook.text = """
+- hosts: all
+  connection: local
+  gather_facts: false
+  tasks:
+    - ansible.builtin.fail:
+        msg: deliberate deployment failure
+      when: not (rollback | default(false) | bool)
+    - ansible.builtin.copy:
+        content: restored
+        dest: '${marker.absolutePath}'
+"""
+def stage = new deployStage()
+stage.binding = new Binding(steps + [timeout:{ options,body -> body() }])
+def target = [name:'local', tool:'ansible', ansible:ac, rollback:[enabled:true,automatic:true]]
+try {
+    stage.call([stages:[deploy:[environments:[target]]]])
+    assert false
+} catch (IOException expected) {
+    assert expected.message.contains('deliberate deployment failure')
+}
+assert marker.text == 'restored'
+println 'Automatic Ansible recovery after a failed localhost deployment passed'
