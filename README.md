@@ -99,6 +99,15 @@ The action and reusable workflow enable GitHub Actions caching by default. The f
 
 The cache key includes runner OS, CPU architecture, the extraction script (including the image digest), and the exact contents of the optional plugin file. Changing a pin creates a new cache entry. GitHub's normal repository and branch cache scopes apply. Cache eviction simply causes another extraction. Set `cache: false` to bypass restore and save. The composite action exposes `steps.<id>.outputs.cache-hit` as `true` or `false`.
 
+Set `with.galaxy-requirements: deploy/requirements.yml` on the action to run
+`ansible-galaxy install -r` before Jenkins starts. Use a single YAML file with
+`roles` and/or `collections`, pin remote dependencies, and keep secrets and private
+content out of caches accessible to pull requests. The action exports isolated
+`ANSIBLE_ROLES_PATH` and `ANSIBLE_COLLECTIONS_PATH` to Jenkins and subsequent steps.
+The cache varies by requirements content, installer, Ansible core version, OS and
+architecture. Check `steps.<id>.outputs.galaxy-cache-hit`. Use `cache: false` for
+local sources or mutable references. Omit the input to skip Galaxy entirely.
+
 To enable the Jenkins `ansiblePlaybook` step, add a file named `.jenkins/plugins.txt` to the **calling repository** with these pins from [the tested example](runner/ansible-plugins.txt).
 
 ```text

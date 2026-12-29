@@ -1,6 +1,9 @@
 name: Jenkins Pipelines
 description: Run the shared CI workflow on a checked-out Linux workspace with Jenkinsfile Runner
 inputs:
+  galaxy-requirements:
+    description: Optional combined Ansible Galaxy roles and collections requirements file.
+    default: ''
   infrastructure-checks:
     description: Scan checkout for secrets and lint OpenTofu on credential-free Linux x64 runners.
     default: 'false'
@@ -20,6 +23,9 @@ inputs:
     description: Optional path to a text file of additional Jenkins plugin-id:version pins.
     default: ''
 outputs:
+  galaxy-cache-hit:
+    description: True when the pinned Ansible Galaxy dependencies were restored.
+    value: ${{ steps.galaxy-cache.outputs.cache-hit || 'false' }}
   opentofu-cache-hit:
     description: True when GitHub restored the pinned OpenTofu executable.
     value: ${{ steps.tofu.outputs.cache-hit || 'false' }}
@@ -71,6 +77,33 @@ runs:
       with:
         path: ${{ steps.dist.outputs.path }}
         key: ${{ steps.dist.outputs.key }}
+    - name: Select Ansible Galaxy dependencies
+      id: galaxy
+      if: inputs.galaxy-requirements != ''
+      shell: bash
+      env:
+        REQUIREMENTS: ${{ inputs.galaxy-requirements }}
+      run: '"$GITHUB_ACTION_PATH/runner/galaxy.sh" "$REQUIREMENTS" key'
+    - name: Restore Ansible Galaxy roles and collections
+      id: galaxy-cache
+      if: inputs.galaxy-requirements != '' && inputs.cache == 'true'
+      uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+      with:
+        path: ${{ steps.galaxy.outputs.path }}
+        key: ${{ steps.galaxy.outputs.key }}
+    - name: Set up Ansible Galaxy roles and collections
+      if: inputs.galaxy-requirements != ''
+      shell: bash
+      env:
+        REQUIREMENTS: ${{ inputs.galaxy-requirements }}
+        MODE: ${{ steps.galaxy-cache.outputs.cache-hit == 'true' && 'restore' || 'install' }}
+      run: '"$GITHUB_ACTION_PATH/runner/galaxy.sh" "$REQUIREMENTS" "$MODE"'
+    - name: Save Ansible Galaxy dependencies
+      if: inputs.galaxy-requirements != '' && inputs.cache == 'true' && steps.galaxy-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+      with:
+        path: ${{ steps.galaxy.outputs.path }}
+        key: ${{ steps.galaxy.outputs.key }}
     - name: Select OpenTofu version
       if: inputs.opentofu-version != ''
       shell: bash
