@@ -541,6 +541,65 @@ deploy:
 
 Helm deploys use `helm upgrade --install --create-namespace`; Kustomize uses `kubectl apply -k` followed by `kubectl rollout status`. Both deployers also implement `rollback()`.
 
+### Deployment rollback
+
+Recovery is opt-in for each environment. Enable it only after testing recovery in that application.
+Serialize jobs that write to the same release, including separate manual jobs.
+
+```yaml
+stages:
+  deploy:
+    enabled: true
+    environments:
+      - name: production
+        branches: [master]
+        tool: ansible
+        ansible:
+          playbook: deploy.yml
+          inventory: inventory.yml
+          credentialsId: production-ssh
+          hostKeyChecking: true
+        rollback:
+          enabled: true
+          automatic: true
+          onFailure: true
+          manual: true
+          timeoutMinutes: 10
+```
+
+Both modes default to off. With automatic recovery enabled, a failed deploy or
+health check inside that deploy triggers one recovery attempt in the failing
+environment. Set `onFailure: false` to suspend it. The build still fails after
+successful recovery. The default recovery timeout is 10 minutes and any outer
+pipeline timeout still applies. Interruptions (including Jenkins aborts and
+timeouts), later integration tests and failures before deployment do not
+trigger automatic recovery. Recovery is unavailable on PR builds.
+
+For a manual run, use an operator-only Jenkins job with the same workflow
+and an explicit target. After checkout the job runs only the rollback stage.
+Apply your normal deployment permissions and approvals to this job.
+
+```groovy
+@Library('jenkins-pipelines') _
+ciPipeline(rollbackEnvironment: 'production')
+```
+
+For a custom scripted Jenkinsfile inside a checked-out workspace, call
+`deployStage.rollback(config, 'production')`. Both paths require exactly one
+branch-matching target with `enabled: true` and `manual: true` in its rollback
+policy. An empty target fails closed. No job parameters are automatically added.
+
+| Tool | Recovery contract |
+| --- | --- |
+| Ansible / VM | Reruns the same playbook with `rollback=true`. The playbook must detect whether the failed run switched releases, restore its saved previous version and verify health. Use `rollback \| default(false) \| bool` in Ansible. A manual job may have no `RELEASE_VERSION`. |
+| Helm | Captures the deployed revision before upgrade. Automatic recovery requires exactly one newer failed revision. Manual recovery uses Helm revision 0 (previous). Both wait for readiness. Avoid combining with Helm's own automatic rollback. |
+| Kustomize | Set `kustomize.deployment` to a single Deployment name. Automatic recovery checks its UID and requires exactly one new revision. Manual recovery undoes the last rollout. Both wait for rollout status. Other resources, including ConfigMaps, stay unchanged. |
+| Terraform, OpenTofu, Helmfile | Revert in Git and redeploy. Enabling this policy fails validation before deployment. |
+
+First installs with no previous Helm or Kubernetes revision require manual
+intervention on failure. The library does not snapshot databases, restore
+application data, change DNS or undo earlier environments.
+
 **Helmfile (multi-release deploys).** For deploys that fan out to several releases, `tool: helmfile` runs one state file (the helmfile CLI ships on the recommended agent image; helm-diff is auto-installed on first apply). Values are injected with `--state-values-set` and read in the state file as `{{ .Values.image_tag }}`; versioning lives in git, so rollback = revert + redeploy:
 
 ```yaml

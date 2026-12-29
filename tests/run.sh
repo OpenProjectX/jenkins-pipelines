@@ -10,6 +10,7 @@ echo "withConfig(configuration) { imports { normal 'NonCPS' } }" > "$temp/config
 java -cp "$jar" org.codehaus.groovy.tools.FileSystemCompiler --configscript "$temp/config.groovy" \
     -d "$temp" "$temp/NonCPS.groovy" src/org/pipeline/*/*.groovy vars/*.groovy
 java -cp "$jar:$temp" groovy.ui.GroovyMain tests/runtime.groovy
+java -cp "$jar:$temp" groovy.ui.GroovyMain tests/rollback.groovy
 java -cp "$jar:$temp" groovy.ui.GroovyMain tests/builders.groovy
 if command -v ansible-playbook >/dev/null; then
     ssh-keygen -q -t ed25519 -N test-passphrase -f "$temp/test-key"
