@@ -1,0 +1,5 @@
+roles:
+  - name: nginxinc.nginx
+    src: https://github.com/nginx/ansible-role-nginx.git
+    scm: git
+    version: 1a2a72aa65e34aaea4340c3f4eaadee5654990c8
