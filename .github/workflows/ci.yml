@@ -20,6 +20,9 @@ on:
       opentofu-version:
         type: string
         default: ''
+      galaxy-requirements:
+        type: string
+        default: ''
       plugins-file:
         type: string
         default: ''
@@ -42,6 +45,7 @@ jobs:
           cache: ${{ inputs.cache }}
           helm: ${{ inputs.helm }}
           opentofu-version: ${{ inputs.opentofu-version }}
+          galaxy-requirements: ${{ inputs.galaxy-requirements }}
           plugins-file: ${{ inputs.plugins-file }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && inputs.artifacts != ''

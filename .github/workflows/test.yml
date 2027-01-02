@@ -28,6 +28,7 @@ jobs:
           jenkinsfile: tests/plugins.Jenkinsfile
           opentofu-version: '1.13.13'
           plugins-file: runner/ansible-plugins.txt
+          galaxy-requirements: tests/galaxy.yml
   restore:
     needs: plugins
     runs-on: ubuntu-latest
@@ -41,10 +42,12 @@ jobs:
           jenkinsfile: tests/plugins.Jenkinsfile
           opentofu-version: '1.13.13'
           plugins-file: runner/ansible-plugins.txt
+          galaxy-requirements: tests/galaxy.yml
       - name: Verify cross-job restore
         run: |
           test "${{ steps.cached.outputs.cache-hit }}" = true
           test "${{ steps.cached.outputs.opentofu-cache-hit }}" = true
+          test "${{ steps.cached.outputs.galaxy-cache-hit }}" = true
   builders:
     strategy:
       matrix:

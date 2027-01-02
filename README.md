@@ -99,6 +99,15 @@ The action and reusable workflow enable GitHub Actions caching by default. The f
 
 The cache key includes runner OS, CPU architecture, the extraction script (including the image digest), and the exact contents of the optional plugin file. Changing a pin creates a new cache entry. GitHub's normal repository and branch cache scopes apply. Cache eviction simply causes another extraction. Set `cache: false` to bypass restore and save. The composite action exposes `steps.<id>.outputs.cache-hit` as `true` or `false`.
 
+Set `with.galaxy-requirements: deploy/requirements.yml` on the action to run
+`ansible-galaxy install -r` before Jenkins starts. Use a single YAML file with
+`roles` and/or `collections`, pin remote dependencies, and keep secrets and private
+content out of caches accessible to pull requests. The action exports isolated
+`ANSIBLE_ROLES_PATH` and `ANSIBLE_COLLECTIONS_PATH` to Jenkins and subsequent steps.
+The cache varies by requirements content, installer, Ansible core version, OS and
+architecture. Check `steps.<id>.outputs.galaxy-cache-hit`. Use `cache: false` for
+local sources or mutable references. Omit the input to skip Galaxy entirely.
+
 To enable the Jenkins `ansiblePlaybook` step, add a file named `.jenkins/plugins.txt` to the **calling repository** with these pins from [the tested example](runner/ansible-plugins.txt).
 
 ```text
@@ -607,6 +616,65 @@ deploy:
 
 Helm deploys use `helm upgrade --install --create-namespace`; Kustomize uses `kubectl apply -k` followed by `kubectl rollout status`. Both deployers also implement `rollback()`.
 
+### Deployment rollback
+
+Recovery is opt-in for each environment. Enable it only after testing recovery in that application.
+Serialize jobs that write to the same release, including separate manual jobs.
+
+```yaml
+stages:
+  deploy:
+    enabled: true
+    environments:
+      - name: production
+        branches: [master]
+        tool: ansible
+        ansible:
+          playbook: deploy.yml
+          inventory: inventory.yml
+          credentialsId: production-ssh
+          hostKeyChecking: true
+        rollback:
+          enabled: true
+          automatic: true
+          onFailure: true
+          manual: true
+          timeoutMinutes: 10
+```
+
+Both modes default to off. With automatic recovery enabled, a failed deploy or
+health check inside that deploy triggers one recovery attempt in the failing
+environment. Set `onFailure: false` to suspend it. The build still fails after
+successful recovery. The default recovery timeout is 10 minutes and any outer
+pipeline timeout still applies. Interruptions (including Jenkins aborts and
+timeouts), later integration tests and failures before deployment do not
+trigger automatic recovery. Recovery is unavailable on PR builds.
+
+For a manual run, use an operator-only Jenkins job with the same workflow
+and an explicit target. After checkout the job runs only the rollback stage.
+Apply your normal deployment permissions and approvals to this job.
+
+```groovy
+@Library('jenkins-pipelines') _
+ciPipeline(rollbackEnvironment: 'production')
+```
+
+For a custom scripted Jenkinsfile inside a checked-out workspace, call
+`deployStage.rollback(config, 'production')`. Both paths require exactly one
+branch-matching target with `enabled: true` and `manual: true` in its rollback
+policy. An empty target fails closed. No job parameters are automatically added.
+
+| Tool | Recovery contract |
+| --- | --- |
+| Ansible / VM | Reruns the same playbook with `rollback=true`. The playbook must detect whether the failed run switched releases, restore its saved previous version and verify health. Use `rollback \| default(false) \| bool` in Ansible. A manual job may have no `RELEASE_VERSION`. |
+| Helm | Captures the deployed revision before upgrade. Automatic recovery requires exactly one newer failed revision. Manual recovery uses Helm revision 0 (previous). Both wait for readiness. Avoid combining with Helm's own automatic rollback. |
+| Kustomize | Set `kustomize.deployment` to a single Deployment name. Automatic recovery checks its UID and requires exactly one new revision. Manual recovery undoes the last rollout. Both wait for rollout status. Other resources, including ConfigMaps, stay unchanged. |
+| Terraform, OpenTofu, Helmfile | Revert in Git and redeploy. Enabling this policy fails validation before deployment. |
+
+First installs with no previous Helm or Kubernetes revision require manual
+intervention on failure. The library does not snapshot databases, restore
+application data, change DNS or undo earlier environments.
+
 **Helmfile (multi-release deploys).** For deploys that fan out to several releases, `tool: helmfile` runs one state file (the helmfile CLI ships on the recommended agent image; the optional GitHub Actions `helm: true` setup includes helm-diff). Values are injected with `--state-values-set` and read in the state file as `{{ .Values.image_tag }}`; versioning lives in git, so rollback = revert + redeploy:
 
 ```yaml
@@ -796,3 +864,21 @@ On GitHub-hosted Linux x64, set `infrastructure-checks: 'true'` to run Gitleaks
 on the checkout and recursive TFLint before Jenkins starts. Both downloads are
 pinned by version and verified against SHA-256. This checks the working tree,
 not Git history. To reproduce locally, run `runner/check-infrastructure.sh path/to/repository`.
+
+### Application-owned Nginx sites
+
+After checkout, use the repository's `nginx-site` composite action in a
+master push or manual master job with contents read permission. Pin the
+action revision. Use a dedicated per-site SSH key registered by nginx-vm.
+The host fixes the site, domain, upstream and health probes. The action
+checks the master SHA and sends the committed file and its SHA-256 over SSH.
+Serialize deployments with a site-specific concurrency group.
+
+```yaml
+- uses: OpenProjectX/jenkins-pipelines/nginx-site@master
+  with:
+    host: 77.216.255.229
+    site: deploy/host/nginx.conf
+    known-hosts: deploy/known_hosts
+    ssh-key: ${{ secrets.NGINX_SITE_KEY }}
+```

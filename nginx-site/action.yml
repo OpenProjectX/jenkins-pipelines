@@ -1,0 +1,26 @@
+name: Deploy application Nginx site
+description: Send one site to a pinned SSH host with an application-specific forced command.
+inputs:
+  host:
+    required: true
+    description: DNS name or IPv4 address of the Nginx VM
+  site:
+    required: true
+    description: Repository-relative Nginx configuration file
+  known-hosts:
+    required: true
+    description: Repository-relative pinned SSH host key file
+  ssh-key:
+    required: true
+    description: Private key restricted to this site's nginx-site command
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        SITE: ${{ inputs.site }}
+        HOST: ${{ inputs.host }}
+        HOST_KEYS: ${{ inputs.known-hosts }}
+        SITE_KEY: ${{ inputs.ssh-key }}
+        GH_TOKEN: ${{ github.token }}
+      run: '"$GITHUB_ACTION_PATH/deploy.sh"'

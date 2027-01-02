@@ -1,5 +1,6 @@
 @Library('jenkins-pipelines') _
 node {
+    sh 'test -f "$ANSIBLE_ROLES_PATH/nginxinc.nginx/tasks/main.yml"'
     writeFile file: 'plugin-test.yml', text: '''
 - hosts: localhost
   connection: local
