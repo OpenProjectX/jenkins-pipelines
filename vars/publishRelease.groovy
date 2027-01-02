@@ -81,13 +81,17 @@ set -euo pipefail
 set -- ''' + paths(artifacts) + '''
 for file; do test -f "$file" || { echo "Missing artifact: $file" >&2; exit 1; }; done
 target=$(git rev-parse HEAD)
-if gh release view "$RELEASE_TAG" -R "$RELEASE_REPO" >/dev/null 2>&1; then
+published=false
+if gh release view "$RELEASE_TAG" -R "$RELEASE_REPO" >/dev/null 2>&1; then published=true; fi
+if "$published" || [[ -n "${TAG_NAME:-}" ]]; then
     existing=$(gh api "repos/$RELEASE_REPO/commits/$RELEASE_TAG" --jq .sha)
     [[ $existing == "$target" ]] || { echo 'Release tag points to a different commit' >&2; exit 1; }
+fi
+if "$published"; then
     gh release upload "$RELEASE_TAG" -R "$RELEASE_REPO" --clobber "$@"
 else
-    gh release create "$RELEASE_TAG" -R "$RELEASE_REPO" --target "$target" --title "$RELEASE_TAG" --generate-notes ''' +
-                (env.TAG_NAME ? '--verify-tag' : '--prerelease') + ''' "$@"
+    gh release create "$RELEASE_TAG" -R "$RELEASE_REPO" --title "$RELEASE_TAG" --generate-notes ''' +
+                (env.TAG_NAME ? '--verify-tag' : '--target "$target" --prerelease') + ''' "$@"
 fi
 ''')
         }
