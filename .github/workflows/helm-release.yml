@@ -5,7 +5,6 @@ on:
       pages:
         type: boolean
         default: false
-permissions: {}
 # Serialize index reads and Pages deployments for this repository.
 concurrency:
   group: helm-release-${{ github.repository }}
@@ -39,9 +38,8 @@ jobs:
     needs: release
     if: inputs.pages
     runs-on: ubuntu-latest
-    permissions:
-      pages: write
-      id-token: write
+    # Inherit the caller's permissions here. GitHub validates explicit
+    # Pages scopes even on skipped jobs in release-only calls.
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
