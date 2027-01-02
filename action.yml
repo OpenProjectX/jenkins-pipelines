@@ -1,6 +1,9 @@
 name: Jenkins Pipelines
 description: Run the shared CI workflow on a checked-out Linux workspace with Jenkinsfile Runner
 inputs:
+  helm:
+    description: Install pinned Helm, Helmfile and helm-diff on Linux x64 or arm64.
+    default: 'false'
   galaxy-requirements:
     description: Optional combined Ansible Galaxy roles and collections requirements file.
     default: ''
@@ -77,6 +80,29 @@ runs:
       with:
         path: ${{ steps.dist.outputs.path }}
         key: ${{ steps.dist.outputs.key }}
+    - name: Select Helm tools
+      id: helm
+      if: inputs.helm == 'true'
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/runner/helm-tools.sh" key'
+    - name: Restore Helm tools
+      id: helm-cache
+      if: inputs.helm == 'true' && inputs.cache == 'true'
+      uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+      with:
+        path: ${{ steps.helm.outputs.path }}
+        key: ${{ steps.helm.outputs.key }}
+    - name: Set up Helm, Helmfile and helm-diff
+      if: inputs.helm == 'true'
+      shell: bash
+      run: |
+        "$GITHUB_ACTION_PATH/runner/helm-tools.sh" ${{ steps.helm-cache.outputs.cache-hit == 'true' && 'restore' || 'install' }}
+    - name: Save Helm tools
+      if: inputs.helm == 'true' && inputs.cache == 'true' && steps.helm-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+      with:
+        path: ${{ steps.helm.outputs.path }}
+        key: ${{ steps.helm.outputs.key }}
     - name: Select Ansible Galaxy dependencies
       id: galaxy
       if: inputs.galaxy-requirements != ''

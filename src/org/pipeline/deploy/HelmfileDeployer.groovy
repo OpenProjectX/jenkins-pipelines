@@ -25,7 +25,7 @@ import org.pipeline.utils.EnvTemplate
  *           extraArgs: ""                    # appended verbatim
  *
  * State files read these values as {{ .Values.image_tag }} etc. helm-diff is
- * auto-installed by helmfile on first apply. Rollback is not implemented:
+ * provided by the optional GitHub helm setup. Rollback is not implemented:
  * versioning lives in git (revert + redeploy).
  */
 class HelmfileDeployer implements Deployer, Serializable {
@@ -57,13 +57,16 @@ class HelmfileDeployer implements Deployer, Serializable {
             args << "-l" << (hc.selector as String)
         }
         EnvTemplate.resolveMap(hc.stateValuesSet ?: hc.set ?: [:], steps).each { k, v ->
-            args << "--state-values-set" << "${k}=${v}" as String
+            args << "--state-values-set" << "${k}=${v}".toString()
         }
         if (hc.extraArgs) {
             args << (hc.extraArgs as String)
         }
 
         def command = (hc.command ?: defaultCommand) as String
+        if (!(command in ['apply', 'sync', 'diff', 'template', 'destroy'])) {
+            steps.error("Unsupported Helmfile command: ${command}")
+        }
         def credId = hc.kubeCredentialsId ?: config.stages?.deploy?.kubeCredentialsId
         def fullArgs = args.collect { quote(it) }.join(' ')
 
